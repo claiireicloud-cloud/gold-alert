@@ -6,6 +6,7 @@
   🔻 買價（Ask）創今日新低
   🟢 30 分鐘 RSI(14) 跌破 30
   🔴 30 分鐘 RSI(14) 漲破 70
+  ⚡ 5 分鐘內急漲／急跌超過 FAST_MOVE_USD 美元（2026-12-04 新增）
 
 資料來源：
   - Bid／Ask：Swissquote 公開報價（不用註冊、不用金鑰）
@@ -41,6 +42,8 @@ RSI_INTERVAL = "30min"      # RSI 用的 K 線週期
 RSI_UPPER = 70              # 超買線
 RSI_LOWER = 30              # 超賣線
 HIGH_LOW_COOLDOWN_MIN = 0   # 新高／新低：同一種提醒幾分鐘內只叫一次（0 = 不冷卻，每次創新高／新低都叫）
+FAST_MOVE_USD = 12          # 急漲／急跌：跟上次檢查（約 5 分鐘前）比，漲跌超過幾美元就通知
+                            # 參考 11/20～12/04 紀錄：≥10 約每天 7 次、≥12 約 4 次、≥15 約 2 次、≥20 約兩天 1 次
 SQ_PROFILE = "prime"        # Swissquote 報價等級（premium／prime／elite，價差略有不同）
 
 # ---------- 金鑰：從環境變數讀（GitHub 加密欄位），不寫死在程式裡 ----------
@@ -406,6 +409,25 @@ def check_rsi(state, candles, minute_candles=None, live=None, now_utc=None):
     return messages
 
 
+def check_fast_move(state, bid, ask, now_utc):
+    """
+    ⚡ 急漲／急跌（2026-12-04 新增）：跟上一次檢查的價格比，5 分鐘內漲跌超過 FAST_MOVE_USD 就通知
+    用中間價比較，Sell、Buy 都會列出來；上次檢查超過 10 分鐘前（漏跑、剛開盤）就不比，避免誤判
+    要在 check_high_low 更新 last_bid／last_ask 之前呼叫
+    """
+    prev_bid, prev_ask = state.get("last_bid"), state.get("last_ask")
+    gap = minutes_since(state.get("last_check"), now_utc)
+    if prev_bid is None or prev_ask is None or not (2 <= gap <= 10):
+        return []
+    change = (bid + ask) / 2 - (prev_bid + prev_ask) / 2
+    if abs(change) < FAST_MOVE_USD:
+        return []
+    icon, word = ("⚡🔺", "急漲") if change > 0 else ("⚡🔻", "急跌")
+    return [f"{icon} **黃金 {gap:.0f} 分鐘內{word} {abs(change):.1f} 美元**\n"
+            f"・{gap:.0f} 分鐘前　Sell {fmt(prev_bid)}｜Buy {fmt(prev_ask)}\n"
+            f"・現價　　　Sell {fmt(bid)}｜Buy {fmt(ask)}"]
+
+
 def error_notice(state, source, err, now_utc):
     """資料來源出錯時，一天最多提醒一次，避免洗版"""
     key = f"err_{source}"
@@ -459,6 +481,8 @@ def main():
         except Exception as e:
             minute_candles = []
             messages += error_notice(state, "TwelveData1m", e, now_utc)
+        if live:   # 報價是新的（沒休市）才比急漲急跌
+            messages += check_fast_move(state, bid, ask, now_utc)
         messages += check_high_low(now_utc, state, bid, ask, qt, minute_candles)
     except Exception as e:
         messages += error_notice(state, "Swissquote", e, now_utc)
