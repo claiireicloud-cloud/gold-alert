@@ -192,16 +192,34 @@ def minute_start(now_utc, state):
 
 def range_bid_ask(bid, ask, minute_candles):
     """
-    把 1 分鐘 K 線（中間價）換算成這段期間的 Sell 最高、Buy 最低
-    回傳 (Sell 最高, Buy 最低)，並且一定把當下的 Bid／Ask 也算進去
+    把 1 分鐘 K 線（中間價）換算成這段期間的 Sell、Buy 各自的最高與最低
+    回傳 dict：bid_high／bid_low（Sell）、ask_high／ask_low（Buy），一定把當下的 Bid／Ask 也算進去
     """
-    hi, lo = bid, ask
+    spread = ask - bid
+    mid_hi = mid_lo = (bid + ask) / 2
     if minute_candles:
-        half_spread = (ask - bid) / 2
         offset = (bid + ask) / 2 - minute_candles[-1]["close"]   # 兩家報價的差距，自動校正
-        hi = max(hi, max(c["high"] for c in minute_candles) + offset - half_spread)
-        lo = min(lo, min(c["low"] for c in minute_candles) + offset + half_spread)
-    return round(hi, 3), round(lo, 3)
+        mid_hi = max(mid_hi, max(c["high"] for c in minute_candles) + offset)
+        mid_lo = min(mid_lo, min(c["low"] for c in minute_candles) + offset)
+    # 中間價 ± 半個點差 = Sell／Buy
+    return {"bid_high": round(mid_hi - spread / 2, 3), "ask_high": round(mid_hi + spread / 2, 3),
+            "bid_low": round(mid_lo - spread / 2, 3), "ask_low": round(mid_lo + spread / 2, 3)}
+
+
+def high_msg(r, prev_bid, prev_ask, bid, ask):
+    """新高通知：Sell、Buy 兩邊都列，方便直接對照 MT4"""
+    return ("🔺 **黃金創今日新高**\n"
+            f"・最高　Sell {fmt(r['bid_high'])}｜Buy {fmt(r['ask_high'])}\n"
+            f"・前高　Sell {fmt(prev_bid)}｜Buy {fmt(prev_ask)}\n"
+            f"・現價　Sell {fmt(bid)}｜Buy {fmt(ask)}")
+
+
+def low_msg(r, prev_bid, prev_ask, bid, ask):
+    """新低通知：Sell、Buy 兩邊都列"""
+    return ("🔻 **黃金創今日新低**\n"
+            f"・最低　Sell {fmt(r['bid_low'])}｜Buy {fmt(r['ask_low'])}\n"
+            f"・前低　Sell {fmt(prev_bid)}｜Buy {fmt(prev_ask)}\n"
+            f"・現價　Sell {fmt(bid)}｜Buy {fmt(ask)}")
 
 
 def daily_summary(state):
@@ -214,7 +232,8 @@ def daily_summary(state):
         return None
     label = datetime.fromisoformat(state["day"]).astimezone(TAIPEI).strftime("%m/%d")
     lines = [f"📊 **黃金 {label} 摘要**",
-             f"Sell 最高 {fmt(state['bid_high'])}｜Buy 最低 {fmt(state['ask_low'])}"]
+             f"最高　Sell {fmt(state['bid_high'])}｜Buy {fmt(state.get('ask_high') or state['bid_high'])}",
+             f"最低　Sell {fmt(state.get('bid_low') or state['ask_low'])}｜Buy {fmt(state['ask_low'])}"]
     if state.get("last_bid") is not None:
         lines.append(f"收盤 Sell {fmt(state['last_bid'])}／Buy {fmt(state['last_ask'])}"
                      + (f"｜30 分鐘線 RSI {state['last_rsi']:.1f}" if state.get("last_rsi") is not None else ""))
@@ -234,30 +253,41 @@ def check_high_low(now_utc, state, bid, ask, quote_time, minute_candles=None):
         summary = daily_summary(state)
         if summary:
             messages.append(summary)
-        state.update(day=day_key, bid_high=None, ask_low=None, traded=False)
+        state.update(day=day_key, bid_high=None, ask_high=None, bid_low=None, ask_low=None, traded=False)
 
     if stale:
         return messages
 
-    hi, lo = range_bid_ask(bid, ask, minute_candles or [])
+    r = range_bid_ask(bid, ask, minute_candles or [])
     state.update(last_check=now_utc.isoformat(), last_bid=bid, last_ask=ask, traded=True)
 
     if state.get("bid_high") is None or state.get("ask_low") is None:
         # 今天第一次有報價：用開盤到現在的高低點當起點，不發提醒，避免一開盤就叫
-        state.update(bid_high=hi, ask_low=lo)
+        state.update(r)
         return messages
 
-    if hi > state["bid_high"]:
-        if minutes_since(state.get("last_high_alert"), now_utc) >= HIGH_LOW_COOLDOWN_MIN:
-            messages.append(f"🔺 **黃金 Sell 價創今日新高：{fmt(hi)}**（前高 {fmt(state['bid_high'])}，現價 {fmt(bid)}）")
-            state["last_high_alert"] = now_utc.isoformat()
-        state["bid_high"] = hi
+    # 舊紀錄只有 Sell 高、Buy 低：另一邊先用當下點差推算補上
+    spread = ask - bid
+    if state.get("ask_high") is None:
+        state["ask_high"] = round(state["bid_high"] + spread, 3)
+    if state.get("bid_low") is None:
+        state["bid_low"] = round(state["ask_low"] - spread, 3)
 
-    if lo < state["ask_low"]:
+    # 觸發條件不變：Sell 創新高、Buy 創新低
+    if r["bid_high"] > state["bid_high"]:
+        if minutes_since(state.get("last_high_alert"), now_utc) >= HIGH_LOW_COOLDOWN_MIN:
+            messages.append(high_msg(r, state["bid_high"], state["ask_high"], bid, ask))
+            state["last_high_alert"] = now_utc.isoformat()
+    if r["ask_low"] < state["ask_low"]:
         if minutes_since(state.get("last_low_alert"), now_utc) >= HIGH_LOW_COOLDOWN_MIN:
-            messages.append(f"🔻 **黃金 Buy 價創今日新低：{fmt(lo)}**（前低 {fmt(state['ask_low'])}，現價 {fmt(ask)}）")
+            messages.append(low_msg(r, state["bid_low"], state["ask_low"], bid, ask))
             state["last_low_alert"] = now_utc.isoformat()
-        state["ask_low"] = lo
+
+    # 四個數字各自更新成今日最高／最低
+    for k in ("bid_high", "ask_high"):
+        state[k] = max(state[k], r[k])
+    for k in ("bid_low", "ask_low"):
+        state[k] = min(state[k], r[k])
 
     return messages
 
@@ -316,7 +346,14 @@ def main():
         bid, ask, _ = fetch_bid_ask()
         candles = fetch_rsi_candles()
         rsi = calc_rsi([c for _, c in candles], RSI_LEN)[-1]
-        send_discord([f"✅ 黃金警示測試成功！目前 Sell {fmt(bid)}／Buy {fmt(ask)}／30 分鐘線 RSI {rsi:.1f}"], now_utc)
+        # 順便附上新高／新低通知的格式範例（用今天的紀錄當數字）
+        st = load_state()
+        r = {"bid_high": st.get("bid_high") or bid, "ask_high": st.get("ask_high") or ask,
+             "bid_low": st.get("bid_low") or bid, "ask_low": st.get("ask_low") or ask}
+        send_discord([f"✅ 黃金警示測試成功！目前 Sell {fmt(bid)}／Buy {fmt(ask)}／30 分鐘線 RSI {rsi:.1f}",
+                      "（以下是新格式範例，數字是今天目前的高低點，不是真的觸發）",
+                      high_msg(r, r["bid_high"], r["ask_high"], bid, ask),
+                      low_msg(r, r["bid_low"], r["ask_low"], bid, ask)], now_utc)
         print("測試訊息已送出")
         return
 
