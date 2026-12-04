@@ -20,6 +20,11 @@
    把中間的最高、最低一起算進去，兩次檢查之間的尖刺不會漏掉。
    1 分鐘 K 線是中間價，會用「當下 Swissquote 中間價 − K 線最新收盤」校正，
    再加減半個點差，換算成 Sell（Bid）最高、Buy（Ask）最低的估計值。
+
+RSI 的補強（2026-12-04）：
+   同樣用那批 1 分鐘 K 線，算出兩次檢查之間 RSI 的最低、最高，
+   中間碰過 30／70 又彈回去也會通知；30 分鐘 K 線慢半拍時用 1 分鐘價格補上。
+   詳見 rsi_path()。
 =====================================================================
 """
 
@@ -116,7 +121,9 @@ def fetch_minute_candles(start_utc):
             return []
         raise RuntimeError(f"Twelve Data 錯誤：{data.get('message')}")
     values = list(reversed(data["values"]))
-    return [{"high": float(v["high"]), "low": float(v["low"]), "close": float(v["close"])} for v in values]
+    # t = K 線開始時間（UTC 字串，例如 "2026-12-04 13:31:00"），RSI 補抓要用它分辨屬於哪一根 30 分鐘 K 線
+    return [{"t": v["datetime"], "high": float(v["high"]), "low": float(v["low"]),
+             "close": float(v["close"])} for v in values]
 
 
 def calc_rsi(closes, length):
@@ -292,33 +299,110 @@ def check_high_low(now_utc, state, bid, ask, quote_time, minute_candles=None):
     return messages
 
 
-def check_rsi(state, candles):
-    """30 分鐘 RSI 穿越 30／70；最後一根是還沒收完的 K 線，跟看盤軟體一樣即時變動"""
-    messages = []
+def bar_start_of(minute_text):
+    """1 分鐘 K 線時間 → 它所屬的 30 分鐘 K 線開始時間（同樣格式的字串）"""
+    t = datetime.strptime(minute_text, "%Y-%m-%d %H:%M:%S")
+    return t.replace(minute=t.minute - t.minute % 30).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def rsi_path(candles, minute_candles, live_mid=None, now_utc=None):
+    """
+    算出「上次檢查到現在」這段期間，30 分鐘線 RSI 的最低、最高和現在的值。
+
+    為什麼要這樣做（2026-12-04 修正）：
+      以前只看檢查那一刻的 RSI，兩次檢查中間 RSI 碰到 30／70 又彈回去就會漏掉；
+      而且 Twelve Data 的 30 分鐘 K 線有時慢半拍，大漲大跌時 RSI 還停在舊價格。
+    做法：
+      RSI 只跟「最後一根 K 線的收盤價」有關，收盤價越低 RSI 越低。
+      所以把這段期間每一根 30 分鐘 K 線，分別用期間內 1 分鐘 K 線的最低價、最高價
+      當成收盤價去算，就能得到這段期間 RSI 的最低點和最高點。
+      30 分鐘 K 線缺最新一根（還沒更新）時，用 1 分鐘 K 線自己補上。
+    回傳 dict：now／min／max（RSI 值），min_bar／max_bar（發生在哪一根 30 分鐘 K 線），price（現在的價格，Twelve Data 中間價）
+    """
+    times = [t for t, _ in candles]
     closes = [c for _, c in candles]
-    rsi = calc_rsi(closes, RSI_LEN)
-    if len(rsi) < 2 or rsi[-1] is None or rsi[-2] is None:
+
+    # 1 分鐘 K 線依所屬的 30 分鐘 K 線分組
+    groups = {}
+    for m in minute_candles or []:
+        groups.setdefault(bar_start_of(m["t"]), []).append(m)
+
+    # 1 分鐘資料如果也慢了（最新一根超過 3 分鐘前），用瑞士商即時中間價補一個點
+    if live_mid is not None and now_utc is not None:
+        latest = max((m["t"] for m in minute_candles or []), default=None)
+        stale = latest is None or (
+            now_utc - datetime.strptime(latest, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+        ).total_seconds() > 3 * 60 + 60   # 1 分鐘 K 線的時間是「開始時間」，所以多給 1 分鐘
+        if stale:
+            t = now_utc.replace(second=0, microsecond=0).strftime("%Y-%m-%d %H:%M:%S")
+            groups.setdefault(bar_start_of(t), []).append(
+                {"t": t, "high": live_mid, "low": live_mid, "close": live_mid})
+
+    # 30 分鐘 K 線缺最新幾根 → 用 1 分鐘 K 線補上（收盤＝那根裡最後一分鐘的收盤）
+    for bt in sorted(groups):
+        if not times or bt > times[-1]:
+            times.append(bt)
+            closes.append(groups[bt][-1]["close"])
+    # 最新一根的收盤價改用最新的 1 分鐘價格（比 30 分鐘 K 線即時）
+    if groups and max(groups) == times[-1]:
+        closes[-1] = groups[times[-1]][-1]["close"]
+
+    rsi_now = calc_rsi(closes, RSI_LEN)[-1]
+    result = {"now": rsi_now, "min": rsi_now, "max": rsi_now,
+              "min_bar": times[-1] if times else None, "max_bar": times[-1] if times else None,
+              "price": closes[-1] if closes else None}
+    if rsi_now is None:
+        return result
+
+    # 逐根算：用這段期間的最低價／最高價當收盤，得到 RSI 的最低／最高
+    for bt, ms in groups.items():
+        if bt not in times:
+            continue
+        i = times.index(bt)
+        base = closes[:i]
+        lo = calc_rsi(base + [min(m["low"] for m in ms)], RSI_LEN)[-1]
+        hi = calc_rsi(base + [max(m["high"] for m in ms)], RSI_LEN)[-1]
+        if lo is not None and lo < result["min"]:
+            result["min"], result["min_bar"] = lo, bt
+        if hi is not None and hi > result["max"]:
+            result["max"], result["max_bar"] = hi, bt
+    return result
+
+
+def check_rsi(state, candles, minute_candles=None, live=None, now_utc=None):
+    """
+    30 分鐘 RSI 穿越 30／70
+    minute_candles：上次檢查到現在的 1 分鐘 K 線，用來補抓兩次檢查中間的 RSI 最低／最高
+    live：(bid, ask) 瑞士商即時報價，用來顯示價格、以及 1 分鐘資料慢了的時候補位
+    """
+    messages = []
+    live_mid = (live[0] + live[1]) / 2 if live else None
+    p = rsi_path(candles, minute_candles, live_mid, now_utc)
+    now_rsi = p["now"]
+    if now_rsi is None:
         return messages
 
-    bar_time = candles[-1][0]              # 目前這根 30 分鐘 K 線的時間
-    now_rsi = rsi[-1]
-    price = closes[-1]
-
     # 用「區間」判斷：low = 低於 30、high = 高於 70、mid = 中間
-    # 跟「上一次檢查時的區間」比，從別的區間進到 low／high 就提醒
-    # → 就算中間有幾次檢查漏跑，下一次檢查也會補發，不會錯過
+    # 這段期間只要 RSI 碰過 30 以下（或 70 以上），而上次檢查不在那個區間 → 提醒
+    # 同一根 30 分鐘 K 線只叫一次，避免來回穿越洗版
     zone = "low" if now_rsi < RSI_LOWER else "high" if now_rsi > RSI_UPPER else "mid"
     prev_zone = state.get("rsi_zone", "mid")
+    price_text = (f"Sell {fmt(live[0])}｜Buy {fmt(live[1])}" if live else f"{fmt(p['price'])}")
 
-    if zone == "low" and prev_zone != "low" and state.get("rsi_low_bar") != bar_time:
-        messages.append(f"🟢 **黃金 30 分鐘線 RSI 跌破 {RSI_LOWER}（超賣）**：RSI {now_rsi:.1f}，價格 {fmt(price)}")
-        state["rsi_low_bar"] = bar_time
-    if zone == "high" and prev_zone != "high" and state.get("rsi_high_bar") != bar_time:
-        messages.append(f"🔴 **黃金 30 分鐘線 RSI 漲破 {RSI_UPPER}（超買）**：RSI {now_rsi:.1f}，價格 {fmt(price)}")
-        state["rsi_high_bar"] = bar_time
+    if p["min"] < RSI_LOWER and prev_zone != "low" and state.get("rsi_low_bar") != p["min_bar"]:
+        back = "" if zone == "low" else f"，目前已回到 {now_rsi:.1f}"
+        messages.append(f"🟢 **黃金 30 分鐘線 RSI 跌破 {RSI_LOWER}（超賣）**\n"
+                        f"・RSI 最低 {p['min']:.1f}{back}\n・現價　{price_text}")
+        state["rsi_low_bar"] = p["min_bar"]
+    if p["max"] > RSI_UPPER and prev_zone != "high" and state.get("rsi_high_bar") != p["max_bar"]:
+        back = "" if zone == "high" else f"，目前已回到 {now_rsi:.1f}"
+        messages.append(f"🔴 **黃金 30 分鐘線 RSI 漲破 {RSI_UPPER}（超買）**\n"
+                        f"・RSI 最高 {p['max']:.1f}{back}\n・現價　{price_text}")
+        state["rsi_high_bar"] = p["max_bar"]
 
     state["rsi_zone"] = zone
     state["last_rsi"] = round(now_rsi, 2)
+    state["last_rsi_range"] = [round(p["min"], 2), round(p["max"], 2)]
     return messages
 
 
@@ -361,9 +445,13 @@ def main():
     messages = []
 
     # 兩個資料來源分開處理：一個壞掉，另一個照常運作
+    minute_candles, live = [], None   # RSI 補抓也要用，先給預設值
     try:
         bid, ask, qt = fetch_bid_ask()
         state.pop("err_Swissquote", None)
+        # 報價 15 分鐘內有更新才拿來給 RSI 用（休市時的舊報價不要用）
+        if (now_utc - qt).total_seconds() <= 15 * 60:
+            live = (bid, ask)
         # 1 分鐘 K 線抓不到也沒關係，退回只用當下報價判斷
         try:
             minute_candles = fetch_minute_candles(minute_start(now_utc, state))
@@ -376,7 +464,7 @@ def main():
         messages += error_notice(state, "Swissquote", e, now_utc)
 
     try:
-        messages += check_rsi(state, fetch_rsi_candles())
+        messages += check_rsi(state, fetch_rsi_candles(), minute_candles, live, now_utc)
         state.pop("err_TwelveData", None)
     except Exception as e:
         messages += error_notice(state, "TwelveData", e, now_utc)
@@ -385,7 +473,8 @@ def main():
         send_discord(messages, now_utc)
         print("已推播：\n" + "\n".join(messages))
     else:
-        print(f"沒有觸發。今日 Bid 高 {state.get('bid_high')}／Ask 低 {state.get('ask_low')}／RSI {state.get('last_rsi')}")
+        print(f"沒有觸發。今日 Bid 高 {state.get('bid_high')}／Ask 低 {state.get('ask_low')}／RSI {state.get('last_rsi')}"
+              f"（這 5 分鐘內最低～最高 {state.get('last_rsi_range')}）")
 
     save_state(state)
 

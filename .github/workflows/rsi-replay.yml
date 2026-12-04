@@ -1,0 +1,26 @@
+# RSI 重播檢查：手動執行，用歷史資料核對 RSI 通知有沒有漏（不會送 Discord、不改紀錄）
+name: rsi-replay
+on:
+  workflow_dispatch:
+    inputs:
+      start:
+        description: "開始時間 UTC（例：2026-12-04 12:30）"
+        required: true
+      end:
+        description: "結束時間 UTC（例：2026-12-04 14:30）"
+        required: true
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 重播
+        env:
+          TWELVE_API_KEY: ${{ secrets.TWELVE_API_KEY }}
+          REPLAY_START: ${{ inputs.start }}
+          REPLAY_END: ${{ inputs.end }}
+        run: python replay_rsi.py
