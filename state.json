@@ -1,21 +1,22 @@
 {
-  "ask_high": 3797.881,
-  "ask_low": 3795.026,
-  "bid_high": 3797.227,
-  "bid_low": 3794.372,
-  "day": "2026-12-04T22:00:00+00:00",
+  "ask_high": null,
+  "ask_low": null,
+  "bid_high": null,
+  "bid_low": null,
+  "day": "2026-12-05T22:00:00+00:00",
+  "err_TwelveData1m": "2026-12-05T22:00:38.561243+00:00",
   "last_ask": 3795.242,
   "last_bid": 3794.588,
   "last_check": "2026-12-04T22:10:27.959246+00:00",
   "last_high_alert": "2026-12-04T22:05:17.956462+00:00",
   "last_low_alert": "2026-12-04T22:10:27.959246+00:00",
-  "last_rsi": 67.42,
+  "last_rsi": 67.79,
   "last_rsi_range": [
-    66.54,
-    72.33
+    67.79,
+    67.79
   ],
   "rsi_high_bar": "2026-12-04 22:00:00",
   "rsi_low_bar": "2026-12-04 08:30:00",
   "rsi_zone": "mid",
-  "traded": true
+  "traded": false
 }
