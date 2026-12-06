@@ -9,13 +9,13 @@
   "last_check": "2026-12-04T22:10:27.959246+00:00",
   "last_high_alert": "2026-12-04T22:05:17.956462+00:00",
   "last_low_alert": "2026-12-04T22:10:27.959246+00:00",
-  "last_rsi": 53.03,
+  "last_rsi": 83.35,
   "last_rsi_range": [
     51.69,
-    68.42
+    84.25
   ],
-  "rsi_high_bar": "2026-12-04 22:00:00",
+  "rsi_high_bar": "2026-12-06 14:00:00",
   "rsi_low_bar": "2026-12-04 08:30:00",
-  "rsi_zone": "mid",
+  "rsi_zone": "high",
   "traded": false
 }
