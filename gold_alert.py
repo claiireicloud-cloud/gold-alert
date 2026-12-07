@@ -468,12 +468,15 @@ def main():
 
     # 兩個資料來源分開處理：一個壞掉，另一個照常運作
     minute_candles, live = [], None   # RSI 補抓也要用，先給預設值
+    market_closed = False             # 瑞士商報價抓得到、但超過 15 分鐘沒更新 = 休市中
     try:
         bid, ask, qt = fetch_bid_ask()
         state.pop("err_Swissquote", None)
         # 報價 15 分鐘內有更新才拿來給 RSI 用（休市時的舊報價不要用）
         if (now_utc - qt).total_seconds() <= 15 * 60:
             live = (bid, ask)
+        else:
+            market_closed = True
         # 1 分鐘 K 線抓不到也沒關係，退回只用當下報價判斷
         try:
             minute_candles = fetch_minute_candles(minute_start(now_utc, state))
@@ -487,11 +490,16 @@ def main():
     except Exception as e:
         messages += error_notice(state, "Swissquote", e, now_utc)
 
-    try:
-        messages += check_rsi(state, fetch_rsi_candles(), minute_candles, live, now_utc)
-        state.pop("err_TwelveData", None)
-    except Exception as e:
-        messages += error_notice(state, "TwelveData", e, now_utc)
+    # 休市時跳過 RSI：Twelve Data 休市資料還會微微跳動，RSI 卡在 30／70 附近時會誤報
+    # （2026-12-05 週六 21:45 誤發「RSI 漲破 70」）。瑞士商整個抓不到時不算休市，RSI 照常檢查
+    if market_closed:
+        print("休市中，跳過 RSI 檢查")
+    else:
+        try:
+            messages += check_rsi(state, fetch_rsi_candles(), minute_candles, live, now_utc)
+            state.pop("err_TwelveData", None)
+        except Exception as e:
+            messages += error_notice(state, "TwelveData", e, now_utc)
 
     if messages:
         send_discord(messages, now_utc)
