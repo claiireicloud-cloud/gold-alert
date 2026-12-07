@@ -7,6 +7,7 @@
   🟢 30 分鐘 RSI(14) 跌破 30
   🔴 30 分鐘 RSI(14) 漲破 70
   ⚡ 5 分鐘內急漲／急跌超過 FAST_MOVE_USD 美元（2026-12-04 新增）
+  🔸 近 1 小時新高／新低（2026-12-07 新增，同方向冷卻 HOUR_COOLDOWN_MIN 分鐘）
 
 資料來源：
   - Bid／Ask：Swissquote 公開報價（不用註冊、不用金鑰）
@@ -44,6 +45,9 @@ RSI_LOWER = 30              # 超賣線
 HIGH_LOW_COOLDOWN_MIN = 0   # 新高／新低：同一種提醒幾分鐘內只叫一次（0 = 不冷卻，每次創新高／新低都叫）
 FAST_MOVE_USD = 12          # 急漲／急跌：跟上次檢查（約 5 分鐘前）比，漲跌超過幾美元就通知
                             # 參考 11/20～12/04 紀錄：≥10 約每天 7 次、≥12 約 4 次、≥15 約 2 次、≥20 約兩天 1 次
+HOUR_WINDOW_MIN = 60        # 近 1 小時新高／新低：跟前面幾分鐘比
+HOUR_COOLDOWN_MIN = 30      # 近 1 小時新高（或新低）叫過之後，幾分鐘內不再叫同一種
+                            # 參考 12/01～12/04 紀錄：不冷卻約每天 54 則、15 分約 25、30 分約 20、60 分約 15
 SQ_PROFILE = "prime"        # Swissquote 報價等級（premium／prime／elite，價差略有不同）
 
 # ---------- 金鑰：從環境變數讀（GitHub 加密欄位），不寫死在程式裡 ----------
@@ -251,9 +255,15 @@ def daily_summary(state):
     return "\n".join(lines)
 
 
-def check_high_low(now_utc, state, bid, ask, quote_time, minute_candles=None):
-    """Sell（Bid）新高、Buy（Ask）新低"""
+def check_high_low(now_utc, state, bid, ask, quote_time, minute_candles=None, flags=None):
+    """
+    Sell（Bid）新高、Buy（Ask）新低
+    flags：傳一個空 dict 進來，會填入 r（這段期間的高低）、new_high／new_low（有沒有創今日新高／新低），
+           給「近 1 小時新高／新低」用，避免同一時間重複叫
+    """
     messages = []
+    if flags is None:
+        flags = {}
     # 報價超過 15 分鐘沒更新 = 休市中（週末、每日休市時段）
     stale = (now_utc - quote_time).total_seconds() > 15 * 60
 
@@ -269,6 +279,7 @@ def check_high_low(now_utc, state, bid, ask, quote_time, minute_candles=None):
         return messages
 
     r = range_bid_ask(bid, ask, minute_candles or [])
+    flags["r"] = r
     state.update(last_check=now_utc.isoformat(), last_bid=bid, last_ask=ask, traded=True)
 
     if state.get("bid_high") is None or state.get("ask_low") is None:
@@ -284,6 +295,8 @@ def check_high_low(now_utc, state, bid, ask, quote_time, minute_candles=None):
         state["bid_low"] = round(state["ask_low"] - spread, 3)
 
     # 觸發條件不變：Sell 創新高、Buy 創新低
+    flags["new_high"] = r["bid_high"] > state["bid_high"]
+    flags["new_low"] = r["ask_low"] < state["ask_low"]
     if r["bid_high"] > state["bid_high"]:
         if minutes_since(state.get("last_high_alert"), now_utc) >= HIGH_LOW_COOLDOWN_MIN:
             messages.append(high_msg(r, state["bid_high"], state["ask_high"], bid, ask))
@@ -299,6 +312,46 @@ def check_high_low(now_utc, state, bid, ask, quote_time, minute_candles=None):
     for k in ("bid_low", "ask_low"):
         state[k] = min(state[k], r[k])
 
+    return messages
+
+
+def check_hour_high_low(state, flags, prior_candles, bid, ask, now_utc):
+    """
+    🔸 近 1 小時新高／新低（2026-12-07 新增）
+    Claire 的需求：價格從今日高點掉下來之後在中間跑，今日新高／新低就不會叫，但她還是想知道行情在動。
+    做法：這次檢查期間的 Sell 最高 > 前 1 小時的 Sell 最高 → 近 1 小時新高；
+          Buy 最低 < 前 1 小時的 Buy 最低 → 近 1 小時新低（跟今日新高低同一套規則）
+      - 同時也是今日新高／新低時不叫（今日那則已經叫了）
+      - 同一種叫過之後 HOUR_COOLDOWN_MIN 分鐘內不再叫，避免一路漲／跌時每 5 分鐘叫一次
+      - 前 1 小時資料不夠 40 分鐘（剛開盤、每日休市後）先不叫
+    prior_candles：前 1 小時（到這次檢查期間開始之前）的 1 分鐘 K 線（中間價）
+    """
+    r = flags.get("r")
+    if not r or len(prior_candles) < 40:
+        return []
+    # 跟 range_bid_ask 一樣：用瑞士商中間價校正 Twelve Data，再加減半個點差換成 Sell／Buy
+    spread = ask - bid
+    # 校正用「最新一根」1 分鐘 K 線（跟這次的瑞士商報價時間最接近）；沒有就退回前 1 小時最後一根
+    offset = (bid + ask) / 2 - flags.get("latest_close", prior_candles[-1]["close"])
+    prior_bid_high = max(c["high"] for c in prior_candles) + offset - spread / 2
+    prior_mid_low = min(c["low"] for c in prior_candles) + offset
+    prior_ask_low, prior_bid_low = prior_mid_low + spread / 2, prior_mid_low - spread / 2
+
+    messages = []
+    if (r["bid_high"] > prior_bid_high and not flags.get("new_high")
+            and minutes_since(state.get("last_hour_high_alert"), now_utc) >= HOUR_COOLDOWN_MIN):
+        messages.append("🔸 **黃金 近 1 小時新高**\n"
+                        f"・1 小時內最高　{fmt(r['bid_high'])}\n"
+                        f"・前 1 小時最高　{fmt(prior_bid_high)}\n"
+                        f"・現價　{fmt(bid)}")
+        state["last_hour_high_alert"] = now_utc.isoformat()
+    if (r["ask_low"] < prior_ask_low and not flags.get("new_low")
+            and minutes_since(state.get("last_hour_low_alert"), now_utc) >= HOUR_COOLDOWN_MIN):
+        messages.append("🔹 **黃金 近 1 小時新低**\n"
+                        f"・1 小時內最低　{fmt(r['bid_low'])}\n"
+                        f"・前 1 小時最低　{fmt(prior_bid_low)}\n"
+                        f"・現價　{fmt(bid)}")
+        state["last_hour_low_alert"] = now_utc.isoformat()
     return messages
 
 
@@ -478,15 +531,25 @@ def main():
         else:
             market_closed = True
         # 1 分鐘 K 線抓不到也沒關係，退回只用當下報價判斷
+        prior_candles = []   # 前 1 小時的 1 分鐘 K 線，給「近 1 小時新高／新低」用
         try:
-            minute_candles = fetch_minute_candles(minute_start(now_utc, state))
+            seg_start = minute_start(now_utc, state)
+            # 一次多抓前 1 小時，不多花 Twelve Data 次數
+            all_candles = fetch_minute_candles(min(seg_start, now_utc - timedelta(minutes=HOUR_WINDOW_MIN + 5)))
+            seg_text = seg_start.strftime("%Y-%m-%d %H:%M:%S")
+            hour_text = (seg_start - timedelta(minutes=HOUR_WINDOW_MIN)).strftime("%Y-%m-%d %H:%M:%S")
+            minute_candles = [c for c in all_candles if c["t"] >= seg_text]          # 這段期間（跟以前一樣）
+            prior_candles = [c for c in all_candles if hour_text <= c["t"] < seg_text]  # 前 1 小時
             state.pop("err_TwelveData1m", None)
         except Exception as e:
             minute_candles = []
             messages += error_notice(state, "TwelveData1m", e, now_utc)
         if live:   # 報價是新的（沒休市）才比急漲急跌
             messages += check_fast_move(state, bid, ask, now_utc)
-        messages += check_high_low(now_utc, state, bid, ask, qt, minute_candles)
+        flags = {"latest_close": minute_candles[-1]["close"]} if minute_candles else {}
+        messages += check_high_low(now_utc, state, bid, ask, qt, minute_candles, flags)
+        if live:   # 休市時不叫
+            messages += check_hour_high_low(state, flags, prior_candles, bid, ask, now_utc)
     except Exception as e:
         messages += error_notice(state, "Swissquote", e, now_utc)
 
