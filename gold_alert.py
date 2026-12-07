@@ -6,7 +6,7 @@
   🔻 買價（Ask）創今日新低
   🟢 30 分鐘 RSI(14) 跌破 30
   🔴 30 分鐘 RSI(14) 漲破 70
-  ⚡ 5 分鐘內急漲／急跌超過 FAST_MOVE_USD 美元（2026-12-04 新增）
+  ⚡ 5 分鐘內急漲／急跌超過 FAST_MOVE_USD 美元（2026-12-04 新增，12-07 關閉，見 FAST_MOVE_ON）
   🔸 近 1 小時新高／新低（2026-12-07 新增，同方向冷卻 HOUR_COOLDOWN_MIN 分鐘）
 
 資料來源：
@@ -45,6 +45,7 @@ RSI_INTERVAL = "30min"      # RSI 用的 K 線週期
 RSI_UPPER = 70              # 超買線
 RSI_LOWER = 30              # 超賣線
 HIGH_LOW_COOLDOWN_MIN = 0   # 新高／新低：同一種提醒幾分鐘內只叫一次（0 = 不冷卻，每次創新高／新低都叫）
+FAST_MOVE_ON = False        # 急漲急跌通知開關（2026-12-07 Claire：對買賣沒幫助，先關掉；要開回來改 True）
 FAST_MOVE_USD = 12          # 急漲／急跌：跟約 5 分鐘前的價格比，漲跌超過幾美元就通知
                             # 參考 11/20～12/04 紀錄：≥10 約每天 7 次、≥12 約 4 次、≥15 約 2 次、≥20 約兩天 1 次
 HOUR_WINDOW_MIN = 60        # 近 1 小時新高／新低：跟前面幾分鐘比
@@ -546,7 +547,7 @@ def main():
             live = (bid, ask)
         else:
             market_closed = True
-        if live:   # 休市時不比急漲急跌、近 1 小時新高低
+        if live and FAST_MOVE_ON:   # 休市時不比；開關關掉時也不比
             messages += check_fast_move(state, bid, ask, now_utc)
         # 今日新高低：每分鐘檢查，直接用瑞士商報價（不再用 Twelve Data 1 分鐘 K 線平移補強）
         flags = {}
