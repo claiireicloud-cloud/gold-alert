@@ -217,19 +217,19 @@ def range_bid_ask(bid, ask, minute_candles):
 
 
 def high_msg(r, prev_bid, prev_ask, bid, ask):
-    """新高通知：Sell、Buy 兩邊都列，方便直接對照 MT4"""
+    """新高通知：2026-12-07 改成只列一個價格（Sell＝MT4 圖表上的價格），不再標 Sell／Buy"""
     return ("🔺 **黃金創今日新高**\n"
-            f"・最高　Sell {fmt(r['bid_high'])}｜Buy {fmt(r['ask_high'])}\n"
-            f"・前高　Sell {fmt(prev_bid)}｜Buy {fmt(prev_ask)}\n"
-            f"・現價　Sell {fmt(bid)}｜Buy {fmt(ask)}")
+            f"・最高　{fmt(r['bid_high'])}\n"
+            f"・前高　{fmt(prev_bid)}\n"
+            f"・現價　{fmt(bid)}")
 
 
 def low_msg(r, prev_bid, prev_ask, bid, ask):
-    """新低通知：Sell、Buy 兩邊都列"""
+    """新低通知：只列一個價格（Sell＝MT4 圖表上的價格）；觸發條件仍是 Buy 創新低"""
     return ("🔻 **黃金創今日新低**\n"
-            f"・最低　Sell {fmt(r['bid_low'])}｜Buy {fmt(r['ask_low'])}\n"
-            f"・前低　Sell {fmt(prev_bid)}｜Buy {fmt(prev_ask)}\n"
-            f"・現價　Sell {fmt(bid)}｜Buy {fmt(ask)}")
+            f"・最低　{fmt(r['bid_low'])}\n"
+            f"・前低　{fmt(prev_bid)}\n"
+            f"・現價　{fmt(bid)}")
 
 
 def daily_summary(state):
@@ -242,10 +242,10 @@ def daily_summary(state):
         return None
     label = datetime.fromisoformat(state["day"]).astimezone(TAIPEI).strftime("%m/%d")
     lines = [f"📊 **黃金 {label} 摘要**",
-             f"最高　Sell {fmt(state['bid_high'])}｜Buy {fmt(state.get('ask_high') or state['bid_high'])}",
-             f"最低　Sell {fmt(state.get('bid_low') or state['ask_low'])}｜Buy {fmt(state['ask_low'])}"]
+             f"最高　{fmt(state['bid_high'])}",
+             f"最低　{fmt(state.get('bid_low') or state['ask_low'])}"]
     if state.get("last_bid") is not None:
-        lines.append(f"收盤 Sell {fmt(state['last_bid'])}／Buy {fmt(state['last_ask'])}"
+        lines.append(f"收盤　{fmt(state['last_bid'])}"
                      + (f"｜30 分鐘線 RSI {state['last_rsi']:.1f}" if state.get("last_rsi") is not None else ""))
     lines.append("✅ 黃金警示運作正常")
     return "\n".join(lines)
@@ -390,7 +390,7 @@ def check_rsi(state, candles, minute_candles=None, live=None, now_utc=None):
     # 同一根 30 分鐘 K 線只叫一次，避免來回穿越洗版
     zone = "low" if now_rsi < RSI_LOWER else "high" if now_rsi > RSI_UPPER else "mid"
     prev_zone = state.get("rsi_zone", "mid")
-    price_text = (f"Sell {fmt(live[0])}｜Buy {fmt(live[1])}" if live else f"{fmt(p['price'])}")
+    price_text = fmt(live[0]) if live else fmt(p['price'])   # 只列一個價格（Sell）
 
     if p["min"] < RSI_LOWER and prev_zone != "low" and state.get("rsi_low_bar") != p["min_bar"]:
         back = "" if zone == "low" else f"，目前已回到 {now_rsi:.1f}"
@@ -424,8 +424,8 @@ def check_fast_move(state, bid, ask, now_utc):
         return []
     icon, word = ("⚡🔺", "急漲") if change > 0 else ("⚡🔻", "急跌")
     return [f"{icon} **黃金 {gap:.0f} 分鐘內{word} {abs(change):.1f} 美元**\n"
-            f"・{gap:.0f} 分鐘前　Sell {fmt(prev_bid)}｜Buy {fmt(prev_ask)}\n"
-            f"・現價　　　Sell {fmt(bid)}｜Buy {fmt(ask)}"]
+            f"・{gap:.0f} 分鐘前　{fmt(prev_bid)}\n"
+            f"・現價　　　{fmt(bid)}"]
 
 
 def error_notice(state, source, err, now_utc):
@@ -456,7 +456,7 @@ def main():
         st = load_state()
         r = {"bid_high": st.get("bid_high") or bid, "ask_high": st.get("ask_high") or ask,
              "bid_low": st.get("bid_low") or bid, "ask_low": st.get("ask_low") or ask}
-        send_discord([f"✅ 黃金警示測試成功！目前 Sell {fmt(bid)}／Buy {fmt(ask)}／30 分鐘線 RSI {rsi:.1f}",
+        send_discord([f"✅ 黃金警示測試成功！目前 {fmt(bid)}／30 分鐘線 RSI {rsi:.1f}",
                       "（以下是新格式範例，數字是今天目前的高低點，不是真的觸發）",
                       high_msg(r, r["bid_high"], r["ask_high"], bid, ask),
                       low_msg(r, r["bid_low"], r["ask_low"], bid, ask)], now_utc)
