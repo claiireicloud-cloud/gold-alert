@@ -45,7 +45,7 @@ RSI_INTERVAL = "30min"      # RSI 用的 K 線週期
 RSI_UPPER = 70              # 超買線
 RSI_LOWER = 30              # 超賣線
 HIGH_LOW_COOLDOWN_MIN = 0   # 新高／新低：同一種提醒幾分鐘內只叫一次（0 = 不冷卻，每次創新高／新低都叫）
-FAST_MOVE_ON = False        # 急漲急跌通知開關（2026-12-07 Claire：對買賣沒幫助，先關掉；要開回來改 True）
+FAST_MOVE_ON = True         # 急漲急跌通知開關（False = 關掉）
 FAST_MOVE_USD = 12          # 急漲／急跌：跟約 5 分鐘前的價格比，漲跌超過幾美元就通知
                             # 參考 11/20～12/04 紀錄：≥10 約每天 7 次、≥12 約 4 次、≥15 約 2 次、≥20 約兩天 1 次
 HOUR_WINDOW_MIN = 60        # 近 1 小時新高／新低：跟前面幾分鐘比
