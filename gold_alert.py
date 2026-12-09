@@ -243,16 +243,14 @@ def high_msg(r, prev_bid, prev_ask, bid, ask):
     """新高通知：2026-12-07 改成只列一個價格（Sell＝MT4 圖表上的價格），不再標 Sell／Buy"""
     return ("🔺 **黃金創今日新高**\n"
             f"・最高　{fmt(r['bid_high'])}\n"
-            f"・前高　{fmt(prev_bid)}\n"
-            f"・現價　{fmt(bid)}")
+            f"・前高　{fmt(prev_bid)}")   # 2026-12-09 Claire：不需要現價
 
 
 def low_msg(r, prev_bid, prev_ask, bid, ask):
     """新低通知：只列一個價格（Sell＝MT4 圖表上的價格）；觸發條件仍是 Buy 創新低"""
     return ("🔻 **黃金創今日新低**\n"
             f"・最低　{fmt(r['bid_low'])}\n"
-            f"・前低　{fmt(prev_bid)}\n"
-            f"・現價　{fmt(bid)}")
+            f"・前低　{fmt(prev_bid)}")   # 2026-12-09 Claire：不需要現價
 
 
 def daily_summary(state):
