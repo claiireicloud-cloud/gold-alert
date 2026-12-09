@@ -6,8 +6,8 @@
   🔻 買價（Ask）創今日新低
   🟢 30 分鐘 RSI(14) 跌破 30
   🔴 30 分鐘 RSI(14) 漲破 70
-  ⚡ 5 分鐘內急漲／急跌超過 FAST_MOVE_USD 美元（2026-12-04 新增，12-07 關閉，見 FAST_MOVE_ON）
-  🔸 近 1 小時新高／新低（2026-12-07 新增，同方向冷卻 HOUR_COOLDOWN_MIN 分鐘）
+  ⚡ 5 分鐘內急漲／急跌超過 FAST_MOVE_USD 美元（2026-12-04 新增，12-09 關閉，見 FAST_MOVE_ON）
+  🔸 近 1 小時新高／新低（2026-12-07 新增，同方向冷卻 HOUR_COOLDOWN_MIN 分鐘；12-09 關閉，見 HOUR_ALERT_ON）
 
 資料來源：
   - Bid／Ask：Swissquote 公開報價（不用註冊、不用金鑰）
@@ -45,9 +45,10 @@ RSI_INTERVAL = "30min"      # RSI 用的 K 線週期
 RSI_UPPER = 70              # 超買線
 RSI_LOWER = 30              # 超賣線
 HIGH_LOW_COOLDOWN_MIN = 0   # 新高／新低：同一種提醒幾分鐘內只叫一次（0 = 不冷卻，每次創新高／新低都叫）
-FAST_MOVE_ON = True         # 急漲急跌通知開關（False = 關掉）
+FAST_MOVE_ON = False        # 急漲急跌通知開關（False = 關掉；2026-12-09 Claire 說不需要）
 FAST_MOVE_USD = 12          # 急漲／急跌：跟約 5 分鐘前的價格比，漲跌超過幾美元就通知
                             # 參考 11/20～12/04 紀錄：≥10 約每天 7 次、≥12 約 4 次、≥15 約 2 次、≥20 約兩天 1 次
+HOUR_ALERT_ON = False       # 近 1 小時新高／新低通知開關（False = 關掉；2026-12-09 Claire 說不需要）
 HOUR_WINDOW_MIN = 60        # 近 1 小時新高／新低：跟前面幾分鐘比
 HOUR_COOLDOWN_MIN = 15      # 近 1 小時新高（或新低）叫過之後，幾分鐘內不再叫同一種（12/07 從 30 改 15）
                             # 參考 12/01～12/04 紀錄：不冷卻約每天 54 則、15 分約 25、30 分約 20、60 分約 15
@@ -553,7 +554,8 @@ def main():
         flags = {}
         messages += check_high_low(now_utc, state, bid, ask, qt, [], flags)
         if live:
-            messages += check_hour_high_low(state, flags, bid, ask, now_utc)
+            if HOUR_ALERT_ON:   # 開關關掉時不叫近 1 小時新高低
+                messages += check_hour_high_low(state, flags, bid, ask, now_utc)
             record_price(state, bid, ask, now_utc)
     except Exception as e:
         messages += error_notice(state, "Swissquote", e, now_utc)
