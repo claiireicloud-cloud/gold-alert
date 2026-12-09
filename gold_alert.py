@@ -459,12 +459,12 @@ def check_rsi(state, candles, minute_candles=None, live=None, now_utc=None):
     if p["min"] < RSI_LOWER and prev_zone != "low" and state.get("rsi_low_bar") != p["min_bar"]:
         back = "" if zone == "low" else f"，目前已回到 {now_rsi:.1f}"
         messages.append(f"🟢 **黃金 30 分鐘線 RSI 跌破 {RSI_LOWER}（超賣）**\n"
-                        f"・RSI 最低 {p['min']:.1f}{back}\n・現價　{price_text}")
+                        f"・RSI 最低 {p['min']:.1f}{back}")   # 2026-12-09 Claire：不需要現價，看 MT4
         state["rsi_low_bar"] = p["min_bar"]
     if p["max"] > RSI_UPPER and prev_zone != "high" and state.get("rsi_high_bar") != p["max_bar"]:
         back = "" if zone == "high" else f"，目前已回到 {now_rsi:.1f}"
         messages.append(f"🔴 **黃金 30 分鐘線 RSI 漲破 {RSI_UPPER}（超買）**\n"
-                        f"・RSI 最高 {p['max']:.1f}{back}\n・現價　{price_text}")
+                        f"・RSI 最高 {p['max']:.1f}{back}")   # 2026-12-09 Claire：不需要現價，看 MT4
         state["rsi_high_bar"] = p["max_bar"]
 
     state["rsi_zone"] = zone
