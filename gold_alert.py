@@ -41,6 +41,7 @@ from zoneinfo import ZoneInfo
 
 # ---------- 可以自己調整的設定 ----------
 RSI_LEN = 14                # RSI 期數
+RSI_ALERT_ON = False        # RSI 通知開關（False = 關掉，也不抓 Twelve Data；2026-12-09 Claire：只要今日新高新低）
 RSI_INTERVAL = "30min"      # RSI 用的 K 線週期
 RSI_UPPER = 70              # 超買線
 RSI_LOWER = 30              # 超賣線
@@ -267,7 +268,7 @@ def daily_summary(state):
              f"最低　{fmt(state.get('bid_low') or state['ask_low'])}"]
     if state.get("last_bid") is not None:
         lines.append(f"收盤　{fmt(state['last_bid'])}"
-                     + (f"｜30 分鐘線 RSI {state['last_rsi']:.1f}" if state.get("last_rsi") is not None else ""))
+                     + (f"｜30 分鐘線 RSI {state['last_rsi']:.1f}" if RSI_ALERT_ON and state.get("last_rsi") is not None else ""))
     lines.append("✅ 黃金警示運作正常")
     return "\n".join(lines)
 
@@ -561,7 +562,9 @@ def main():
     # RSI（Twelve Data）：約每 5 分鐘才抓一次，守住每天 800 次額度
     # 休市時跳過：Twelve Data 休市資料還會微微跳動，RSI 卡在 30／70 附近時會誤報（2026-12-05 週六 21:45）
     # 瑞士商整個抓不到時不算休市，RSI 照常檢查
-    if market_closed:
+    if not RSI_ALERT_ON:
+        pass   # RSI 通知關閉中，不檢查
+    elif market_closed:
         print("休市中，跳過 RSI 檢查")
     elif minutes_since(state.get("last_td"), now_utc) >= TD_EVERY_MIN:
         try:
