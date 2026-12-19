@@ -1,9 +1,9 @@
 {
-  "ask_high": 3658.162,
-  "ask_low": 3658.162,
-  "bid_high": 3657.528,
-  "bid_low": 3657.528,
-  "day": "2026-12-18T22:00:00+00:00",
+  "ask_high": null,
+  "ask_low": null,
+  "bid_high": null,
+  "bid_low": null,
+  "day": "2026-12-19T22:00:00+00:00",
   "hist": [
     [
       "2026-12-18T21:05:19+00:00",
@@ -374,5 +374,5 @@
   "rsi_high_bar": "2026-12-07 00:30:00",
   "rsi_low_bar": "2026-12-07 01:30:00",
   "rsi_zone": "mid",
-  "traded": true
+  "traded": false
 }
